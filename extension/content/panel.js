@@ -1,0 +1,512 @@
+/**
+ * content/panel.js — Refinement panel with preview and Accept/Reject.
+ *
+ * Flow:
+ *   1.  User clicks the toggle → "prompt:open-panel" event fires.
+ *   2.  Panel slides in showing the original text + instruction input.
+ *   3.  User types instruction and clicks "Refine" (or presses Ctrl+Enter).
+ *   4.  Panel shows loading state → sends REFINE_REQUEST to service worker.
+ *   5a. On success → preview pane shows refined text with Accept / Try Again.
+ *   5b. On error   → inline error message, allows retry.
+ *   6.  Accept → applies refined text to the original field, panel closes.
+ *   6b. Reject → discards refined text, returns to instruction input.
+ *
+ * Shadow DOM used throughout for full CSS isolation from the host page.
+ */
+
+"use strict";
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+const PANEL_ID  = "prompt-panel-host";
+const ANIM_MS   = 220;
+
+// ── Build panel DOM (once) ────────────────────────────────────────────────────
+const _host   = document.createElement("div");
+_host.id      = PANEL_ID;
+
+const _shadow = _host.attachShadow({ mode: "closed" });
+
+_shadow.innerHTML = `
+<style>
+  /* ── Reset ────────────────────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  /* ── Overlay ─────────────────────────────────────────────────────── */
+  #overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.4);
+    backdrop-filter: blur(2px);
+    z-index: 2147483645;
+    opacity: 0;
+    transition: opacity ${ANIM_MS}ms ease;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 24px;
+  }
+
+  #overlay.open { opacity: 1; }
+
+  /* ── Panel card ──────────────────────────────────────────────────── */
+  #panel {
+    width: min(520px, calc(100vw - 32px));
+    background: #111119;
+    border: 1px solid #2e2e42;
+    border-radius: 16px;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #e2e2f0;
+    transform: translateY(24px);
+    transition: transform ${ANIM_MS}ms ease;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.6);
+  }
+
+  #overlay.open #panel { transform: translateY(0); }
+
+  /* ── Header ──────────────────────────────────────────────────────── */
+  #header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px 14px 18px;
+    border-bottom: 1px solid #2e2e42;
+    background: #16161f;
+  }
+
+  #header-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  #logo-badge {
+    width: 24px; height: 24px;
+    background: #4f46e5;
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 800; color: #fff;
+  }
+
+  #title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+  }
+
+  #model-badge {
+    font-size: 10px;
+    font-weight: 600;
+    color: #8888aa;
+    background: #1f1f2e;
+    border: 1px solid #2e2e42;
+    border-radius: 99px;
+    padding: 2px 7px;
+    letter-spacing: 0.4px;
+  }
+
+  #close-btn {
+    background: none;
+    border: none;
+    color: #8888aa;
+    cursor: pointer;
+    font-size: 18px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    transition: color 0.15s;
+    line-height: 1;
+  }
+  #close-btn:hover { color: #e2e2f0; }
+
+  /* ── Body ────────────────────────────────────────────────────────── */
+  #body { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+
+  /* ── Original text preview ───────────────────────────────────────── */
+  #original-section {}
+  .section-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8888aa;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    margin-bottom: 6px;
+  }
+
+  #original-text {
+    font-size: 13px;
+    color: #aaaacc;
+    background: #0d0d14;
+    border: 1px solid #2e2e42;
+    border-radius: 8px;
+    padding: 10px 12px;
+    max-height: 80px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.5;
+  }
+
+  /* ── Instruction input ───────────────────────────────────────────── */
+  #instruction-area {
+    width: 100%;
+    background: #0d0d14;
+    border: 1px solid #2e2e42;
+    border-radius: 8px;
+    color: #e2e2f0;
+    font-family: inherit;
+    font-size: 14px;
+    padding: 10px 12px;
+    resize: vertical;
+    min-height: 70px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  #instruction-area:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,0.12); }
+  #instruction-area::placeholder { color: #4a4a66; }
+
+  /* ── Refine button ───────────────────────────────────────────────── */
+  #refine-btn {
+    width: 100%;
+    background: #4f46e5;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 11px;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.1s, opacity 0.15s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+  }
+  #refine-btn:hover:not(:disabled)  { background: #6366f1; }
+  #refine-btn:active:not(:disabled) { transform: scale(0.98); }
+  #refine-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid rgba(255,255,255,0.3);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── Error message ───────────────────────────────────────────────── */
+  #error-msg {
+    display: none;
+    background: rgba(239,68,68,0.08);
+    border: 1px solid rgba(239,68,68,0.3);
+    border-radius: 8px;
+    color: #fca5a5;
+    font-size: 12.5px;
+    padding: 10px 12px;
+    line-height: 1.5;
+  }
+  #error-msg.visible { display: block; }
+
+  /* ── Preview section ─────────────────────────────────────────────── */
+  #preview-section { display: none; flex-direction: column; gap: 12px; }
+  #preview-section.visible { display: flex; }
+
+  #refined-text {
+    font-size: 13.5px;
+    color: #c8c8e8;
+    background: rgba(99,102,241,0.06);
+    border: 1px solid rgba(99,102,241,0.25);
+    border-radius: 8px;
+    padding: 12px 14px;
+    max-height: 160px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.6;
+  }
+
+  /* ── Accept / Reject row ─────────────────────────────────────────── */
+  #action-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .btn-action {
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+    transition: background 0.15s, transform 0.1s;
+  }
+  .btn-action:active { transform: scale(0.97); }
+
+  #accept-btn {
+    background: #22c55e;
+    color: #fff;
+  }
+  #accept-btn:hover { background: #16a34a; }
+
+  #reject-btn {
+    background: #1f1f2e;
+    color: #8888aa;
+    border: 1px solid #2e2e42;
+  }
+  #reject-btn:hover { background: #2a2a3e; color: #e2e2f0; }
+
+  /* ── Footer hint ─────────────────────────────────────────────────── */
+  #footer-hint {
+    text-align: center;
+    font-size: 11px;
+    color: #4a4a66;
+    padding-bottom: 2px;
+  }
+</style>
+
+<div id="overlay">
+  <div id="panel" role="dialog" aria-modal="true" aria-label="PROMPT Refine Panel">
+
+    <!-- Header -->
+    <div id="header">
+      <div id="header-left">
+        <div id="logo-badge">P</div>
+        <span id="title">PROMPT</span>
+        <span id="model-badge">gemini</span>
+      </div>
+      <button id="close-btn" title="Close (Esc)">✕</button>
+    </div>
+
+    <!-- Body -->
+    <div id="body">
+
+      <!-- Original text (collapsed preview) -->
+      <div id="original-section">
+        <div class="section-label">Original text</div>
+        <div id="original-text"></div>
+      </div>
+
+      <!-- Instruction input + Refine button -->
+      <div id="input-section">
+        <textarea
+          id="instruction-area"
+          placeholder="How should I refine this? (e.g. Make it more formal, Fix grammar, Make it shorter…)"
+          maxlength="500"
+          rows="3"
+        ></textarea>
+        <div style="margin-top:10px">
+          <button id="refine-btn">✦ Refine</button>
+        </div>
+        <div id="error-msg"></div>
+      </div>
+
+      <!-- Preview (shown after refine) -->
+      <div id="preview-section">
+        <div>
+          <div class="section-label">Refined text</div>
+          <div id="refined-text"></div>
+        </div>
+        <div id="action-row">
+          <button id="accept-btn" class="btn-action">✓ Accept</button>
+          <button id="reject-btn" class="btn-action">↩ Try Again</button>
+        </div>
+      </div>
+
+      <div id="footer-hint">Ctrl+Enter to refine · Esc to close</div>
+    </div>
+
+  </div>
+</div>`;
+
+// ── Element refs ─────────────────────────────────────────────────────────────
+const el = {
+  overlay:     _shadow.getElementById("overlay"),
+  modelBadge:  _shadow.getElementById("model-badge"),
+  closeBtn:    _shadow.getElementById("close-btn"),
+  originalText:_shadow.getElementById("original-text"),
+  instruction: _shadow.getElementById("instruction-area"),
+  refineBtn:   _shadow.getElementById("refine-btn"),
+  errorMsg:    _shadow.getElementById("error-msg"),
+  previewSec:  _shadow.getElementById("preview-section"),
+  refinedText: _shadow.getElementById("refined-text"),
+  acceptBtn:   _shadow.getElementById("accept-btn"),
+  rejectBtn:   _shadow.getElementById("reject-btn"),
+};
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let _targetField = null;   // the editable element to write back into
+let _isOpen      = false;
+let _isLoading   = false;
+
+// ── Open panel ────────────────────────────────────────────────────────────────
+function openPanel(fieldEl, originalText) {
+  if (_isOpen) return;
+
+  _targetField = fieldEl;
+  _isOpen      = true;
+
+  el.originalText.textContent = originalText || "(empty)";
+  el.instruction.value        = "";
+  el.errorMsg.textContent     = "";
+  el.errorMsg.classList.remove("visible");
+  el.previewSec.classList.remove("visible");
+  el.refinedText.textContent  = "";
+  el.modelBadge.textContent   = "gemini";
+  setLoading(false);
+
+  // Mount host
+  if (!document.body.contains(_host)) {
+    document.body.appendChild(_host);
+  }
+
+  // Trigger animation
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      el.overlay.classList.add("open");
+      setTimeout(() => el.instruction.focus(), ANIM_MS);
+    });
+  });
+}
+
+// ── Close panel ───────────────────────────────────────────────────────────────
+function closePanel() {
+  if (!_isOpen) return;
+  el.overlay.classList.remove("open");
+  setTimeout(() => {
+    _isOpen      = false;
+    _targetField = null;
+  }, ANIM_MS);
+}
+
+// ── Loading state ─────────────────────────────────────────────────────────────
+function setLoading(loading) {
+  _isLoading = loading;
+  if (loading) {
+    el.refineBtn.disabled     = true;
+    el.refineBtn.innerHTML    = `<div class="spinner"></div> Refining…`;
+    el.instruction.disabled   = true;
+  } else {
+    el.refineBtn.disabled     = false;
+    el.refineBtn.innerHTML    = "✦ Refine";
+    el.instruction.disabled   = false;
+  }
+}
+
+// ── Show error ────────────────────────────────────────────────────────────────
+function showError(message) {
+  el.errorMsg.textContent = "⚠ " + message;
+  el.errorMsg.classList.add("visible");
+  el.previewSec.classList.remove("visible");
+}
+
+// ── Trigger refine ────────────────────────────────────────────────────────────
+function triggerRefine() {
+  if (_isLoading) return;
+
+  const instruction = el.instruction.value.trim();
+  if (!instruction) {
+    showError("Please enter a refinement instruction.");
+    return;
+  }
+
+  const prompt = window.__promptDetector?.getFieldText(_targetField)
+    || el.originalText.textContent;
+
+  if (!prompt || prompt === "(empty)") {
+    showError("The field is empty — nothing to refine.");
+    return;
+  }
+
+  // Clear previous error / preview
+  el.errorMsg.classList.remove("visible");
+  el.previewSec.classList.remove("visible");
+  setLoading(true);
+
+  // Send to service worker
+  chrome.runtime.sendMessage(
+    { type: "REFINE_REQUEST", prompt, instruction },
+    (response) => {
+      setLoading(false);
+
+      if (!response) {
+        showError("No response from PROMPT service. Try reloading the page.");
+        return;
+      }
+
+      if (!response.ok) {
+        const userMsg = friendlyError(response.code, response.error);
+        showError(userMsg);
+        return;
+      }
+
+      // Show preview
+      el.refinedText.textContent = response.refined;
+      if (response.model) el.modelBadge.textContent = response.model;
+      el.previewSec.classList.add("visible");
+    }
+  );
+}
+
+// ── Accept refined text ───────────────────────────────────────────────────────
+function acceptRefined() {
+  const text = el.refinedText.textContent;
+  if (!text || !_targetField) return;
+
+  window.__promptDetector?.setFieldText(_targetField, text);
+  closePanel();
+}
+
+// ── Map error codes to friendly messages ──────────────────────────────────────
+function friendlyError(code, fallback) {
+  const map = {
+    NOT_CONFIGURED:   "PROMPT is not configured. Click the extension icon → Settings.",
+    UNAUTHORIZED:     "Backend token is incorrect. Check your PROMPT settings.",
+    RATE_LIMITED:     "Too many requests — please wait a moment and try again.",
+    PROVIDER_TIMEOUT: "The AI took too long to respond. Please try again.",
+    PROVIDER_ERROR:   "The AI couldn't process this text. Try rephrasing your instruction.",
+    NETWORK_ERROR:    "Cannot reach the PROMPT backend. Check that it is running.",
+    EMPTY_PROMPT:     "The field is empty — nothing to refine.",
+  };
+  return map[code] || fallback || "An unexpected error occurred.";
+}
+
+// ── Event listeners ───────────────────────────────────────────────────────────
+
+// Listen for panel open event from toggle.js
+document.addEventListener("prompt:open-panel", (e) => {
+  openPanel(e.detail.el, e.detail.text);
+});
+
+// Close button
+el.closeBtn.addEventListener("click", closePanel);
+
+// Click outside panel → close
+el.overlay.addEventListener("click", (e) => {
+  if (e.target === el.overlay) closePanel();
+});
+
+// Refine button
+el.refineBtn.addEventListener("click", triggerRefine);
+
+// Ctrl+Enter in instruction textarea → refine
+el.instruction.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    triggerRefine();
+  }
+});
+
+// Escape → close
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && _isOpen) closePanel();
+});
+
+// Accept / Reject
+el.acceptBtn.addEventListener("click", acceptRefined);
+el.rejectBtn.addEventListener("click", () => {
+  // Go back to instruction input (keep original text shown)
+  el.previewSec.classList.remove("visible");
+  el.errorMsg.classList.remove("visible");
+  el.instruction.focus();
+});
