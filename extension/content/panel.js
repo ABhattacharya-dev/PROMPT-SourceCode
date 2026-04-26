@@ -21,12 +21,12 @@ const PANEL_ID  = "prompt-panel-host";
 const ANIM_MS   = 220;
 
 // ── Build panel DOM (once) ────────────────────────────────────────────────────
-const _host   = document.createElement("div");
-_host.id      = PANEL_ID;
+const _panelHost   = document.createElement("div");
+_panelHost.id      = PANEL_ID;
 
-const _shadow = _host.attachShadow({ mode: "closed" });
+const _panelShadow = _panelHost.attachShadow({ mode: "closed" });
 
-_shadow.innerHTML = `
+_panelShadow.innerHTML = `
 <style>
   /* ── Reset ────────────────────────────────────────────────────────── */
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -321,17 +321,17 @@ _shadow.innerHTML = `
 
 // ── Element refs ─────────────────────────────────────────────────────────────
 const el = {
-  overlay:     _shadow.getElementById("overlay"),
-  modelBadge:  _shadow.getElementById("model-badge"),
-  closeBtn:    _shadow.getElementById("close-btn"),
-  originalText:_shadow.getElementById("original-text"),
-  instruction: _shadow.getElementById("instruction-area"),
-  refineBtn:   _shadow.getElementById("refine-btn"),
-  errorMsg:    _shadow.getElementById("error-msg"),
-  previewSec:  _shadow.getElementById("preview-section"),
-  refinedText: _shadow.getElementById("refined-text"),
-  acceptBtn:   _shadow.getElementById("accept-btn"),
-  rejectBtn:   _shadow.getElementById("reject-btn"),
+  overlay:     _panelShadow.getElementById("overlay"),
+  modelBadge:  _panelShadow.getElementById("model-badge"),
+  closeBtn:    _panelShadow.getElementById("close-btn"),
+  originalText:_panelShadow.getElementById("original-text"),
+  instruction: _panelShadow.getElementById("instruction-area"),
+  refineBtn:   _panelShadow.getElementById("refine-btn"),
+  errorMsg:    _panelShadow.getElementById("error-msg"),
+  previewSec:  _panelShadow.getElementById("preview-section"),
+  refinedText: _panelShadow.getElementById("refined-text"),
+  acceptBtn:   _panelShadow.getElementById("accept-btn"),
+  rejectBtn:   _panelShadow.getElementById("reject-btn"),
 };
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -356,8 +356,8 @@ function openPanel(fieldEl, originalText) {
   setLoading(false);
 
   // Mount host
-  if (!document.body.contains(_host)) {
-    document.body.appendChild(_host);
+  if (!document.body.contains(_panelHost)) {
+    document.body.appendChild(_panelHost);
   }
 
   // Trigger animation

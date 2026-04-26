@@ -11,18 +11,18 @@
 "use strict";
 
 // ── Build toggle button (once) ────────────────────────────────────────────────
-const _host = document.createElement("div");
-_host.id = "prompt-toggle-host";
-_host.style.cssText = [
+const _toggleHost = document.createElement("div");
+_toggleHost.id = "prompt-toggle-host";
+_toggleHost.style.cssText = [
   "position:fixed",
   "z-index:2147483646",   // one below panel
   "pointer-events:none",  // host is transparent
   "top:0", "left:0",
 ].join(";");
 
-const _shadow = _host.attachShadow({ mode: "closed" });
+const _toggleShadow = _toggleHost.attachShadow({ mode: "closed" });
 
-_shadow.innerHTML = `
+_toggleShadow.innerHTML = `
 <style>
   :host { all: initial; }
 
@@ -65,12 +65,12 @@ _shadow.innerHTML = `
   Refine
 </button>`;
 
-const _btn = _shadow.getElementById("btn");
+const _toggleBtn = _toggleShadow.getElementById("btn");
 
 // ── Position the toggle near a field ─────────────────────────────────────────
 function positionNear(el) {
   const rect = el.getBoundingClientRect();
-  const btn  = _btn.getBoundingClientRect();
+  const btn  = _toggleBtn.getBoundingClientRect();
 
   // Default: top-right corner of the field
   let top  = rect.top - 6;
@@ -80,21 +80,21 @@ function positionNear(el) {
   top  = Math.max(8, Math.min(top,  window.innerHeight - 40));
   left = Math.max(8, Math.min(left, window.innerWidth  - 80));
 
-  _btn.style.top  = top  + "px";
-  _btn.style.left = left + "px";
+  _toggleBtn.style.top  = top  + "px";
+  _toggleBtn.style.left = left + "px";
 }
 
 // ── Show / hide ───────────────────────────────────────────────────────────────
 function showToggle(el) {
-  if (!document.body.contains(_host)) {
-    document.body.appendChild(_host);
+  if (!document.body.contains(_toggleHost)) {
+    document.body.appendChild(_toggleHost);
   }
   positionNear(el);
-  _btn.classList.add("visible");
+  _toggleBtn.classList.add("visible");
 }
 
 function hideToggle() {
-  _btn.classList.remove("visible");
+  _toggleBtn.classList.remove("visible");
 }
 
 // ── Listen to detector events ─────────────────────────────────────────────────
@@ -108,7 +108,7 @@ document.addEventListener("prompt:field-inactive", () => {
 });
 
 // ── Button click → open panel ─────────────────────────────────────────────────
-_btn.addEventListener("click", (e) => {
+_toggleBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   const activeEl = window.__promptDetector?.getActiveField();
   if (!activeEl) return;
@@ -122,10 +122,10 @@ _btn.addEventListener("click", (e) => {
 // ── Reposition on scroll/resize ───────────────────────────────────────────────
 window.addEventListener("scroll", () => {
   const el = window.__promptDetector?.getActiveField();
-  if (el && _btn.classList.contains("visible")) positionNear(el);
+  if (el && _toggleBtn.classList.contains("visible")) positionNear(el);
 }, { passive: true });
 
 window.addEventListener("resize", () => {
   const el = window.__promptDetector?.getActiveField();
-  if (el && _btn.classList.contains("visible")) positionNear(el);
+  if (el && _toggleBtn.classList.contains("visible")) positionNear(el);
 }, { passive: true });
