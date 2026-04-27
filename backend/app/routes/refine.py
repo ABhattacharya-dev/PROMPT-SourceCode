@@ -59,13 +59,14 @@ def refine():
 
     prompt: str = data.get("prompt", "")
     instruction: str = data.get("instruction", "")
+    modifiers: list = data.get("modifiers", [])
 
     # ── 2. Validate required fields ───────────────────────────────────────
     if not prompt or not prompt.strip():
         return _error("'prompt' field is required and must not be empty.", "MISSING_PROMPT", 400)
 
-    if not instruction or not instruction.strip():
-        return _error("'instruction' field is required and must not be empty.", "MISSING_INSTRUCTION", 400)
+    if (not instruction or not instruction.strip()) and not modifiers:
+        return _error("'instruction' or at least one preset option is required.", "MISSING_INSTRUCTION", 400)
 
     # ── 3. Enforce size cap ──────────────────────────────────────────────
     max_chars = cfg.max_input_chars
@@ -83,7 +84,8 @@ def refine():
     try:
         refined = provider.refine(
             prompt=prompt.strip(),
-            instruction=instruction.strip(),
+            instruction=instruction.strip() if instruction else "",
+            modifiers=modifiers,
             timeout_sec=cfg.request_timeout_sec,
         )
     except LLMTimeoutError as exc:

@@ -39,6 +39,7 @@ _panelShadow.innerHTML = `
     backdrop-filter: blur(2px);
     z-index: 2147483645;
     opacity: 0;
+    pointer-events: none;
     transition: opacity ${ANIM_MS}ms ease;
     display: flex;
     align-items: flex-end;
@@ -46,7 +47,7 @@ _panelShadow.innerHTML = `
     padding-bottom: 24px;
   }
 
-  #overlay.open { opacity: 1; }
+  #overlay.open { opacity: 1; pointer-events: auto; }
 
   /* ── Panel card ──────────────────────────────────────────────────── */
   #panel {
@@ -164,6 +165,33 @@ _panelShadow.innerHTML = `
   #instruction-area:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,0.12); }
   #instruction-area::placeholder { color: #4a4a66; }
 
+  /* ── Modifiers ───────────────────────────────────────────────────── */
+  #modifiers-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .mod-chip {
+    background: #1f1f2e;
+    color: #a0a0c0;
+    border: 1px solid #2e2e42;
+    border-radius: 12px;
+    font-size: 11px;
+    padding: 4px 10px;
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.15s ease;
+  }
+  .mod-chip:hover { border-color: #6366f1; color: #e2e2f0; }
+  .mod-chip.active {
+    background: rgba(99,102,241,0.2);
+    border-color: #6366f1;
+    color: #818cf8;
+    font-weight: 600;
+  }
+
+
   /* ── Refine button ───────────────────────────────────────────────── */
   #refine-btn {
     width: 100%;
@@ -224,6 +252,44 @@ _panelShadow.innerHTML = `
     word-break: break-word;
     line-height: 1.6;
   }
+
+  /* ── Follow-up ───────────────────────────────────────────────────── */
+  #followup-container {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+    margin-bottom: 4px;
+  }
+  #followup-area {
+    flex: 1;
+    background: #0a0a0f;
+    border: 1px solid #2e2e42;
+    border-radius: 8px;
+    color: #e2e2f0;
+    font-family: inherit;
+    font-size: 12px;
+    padding: 8px 10px;
+    resize: none;
+    outline: none;
+    height: 34px;
+  }
+  #followup-area:focus { border-color: #6366f1; }
+  
+  #followup-btn {
+    background: #4f46e5;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    width: 34px;
+    height: 34px;
+    cursor: pointer;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #followup-btn:hover:not(:disabled) { background: #6366f1; }
+  #followup-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
   /* ── Accept / Reject row ─────────────────────────────────────────── */
   #action-row {
@@ -295,6 +361,15 @@ _panelShadow.innerHTML = `
           maxlength="500"
           rows="3"
         ></textarea>
+        
+        <div id="modifiers-row">
+           <button class="mod-chip" data-id="promptify">Promptify</button>
+           <button class="mod-chip" data-id="image_gen">Image Generation</button>
+           <button class="mod-chip" data-id="gen_z">GenZ Voice</button>
+           <button class="mod-chip" data-id="shorten">Shorten</button>
+           <button class="mod-chip" data-id="elaborate">Elaborate</button>
+        </div>
+
         <div style="margin-top:10px">
           <button id="refine-btn">✦ Refine</button>
         </div>
@@ -307,9 +382,15 @@ _panelShadow.innerHTML = `
           <div class="section-label">Refined text</div>
           <div id="refined-text"></div>
         </div>
+
+        <div id="followup-container">
+          <textarea id="followup-area" placeholder="Modify this result with custom prompt..."></textarea>
+          <button id="followup-btn" title="Refine further">➤</button>
+        </div>
+
         <div id="action-row">
           <button id="accept-btn" class="btn-action">✓ Accept</button>
-          <button id="reject-btn" class="btn-action">↩ Try Again</button>
+          <button id="reject-btn" class="btn-action">↩ Reject (Start over)</button>
         </div>
       </div>
 
@@ -332,12 +413,17 @@ const el = {
   refinedText: _panelShadow.getElementById("refined-text"),
   acceptBtn:   _panelShadow.getElementById("accept-btn"),
   rejectBtn:   _panelShadow.getElementById("reject-btn"),
+  modChips:    _panelShadow.querySelectorAll(".mod-chip"),
+  followArea:  _panelShadow.getElementById("followup-area"),
+  followBtn:   _panelShadow.getElementById("followup-btn"),
 };
 
 // ── State ─────────────────────────────────────────────────────────────────────
 let _targetField = null;   // the editable element to write back into
 let _isOpen      = false;
 let _isLoading   = false;
+let _activeModifiers = new Set();
+
 
 // ── Open panel ────────────────────────────────────────────────────────────────
 function openPanel(fieldEl, originalText) {
@@ -352,7 +438,15 @@ function openPanel(fieldEl, originalText) {
   el.errorMsg.classList.remove("visible");
   el.previewSec.classList.remove("visible");
   el.refinedText.textContent  = "";
+  el.followArea.value         = "";
   el.modelBadge.textContent   = "gemini";
+  _activeModifiers.clear();
+  el.modChips.forEach(chip => {
+    chip.classList.remove("active");
+    chip.style.opacity = "1";
+    chip.style.pointerEvents = "auto";
+  });
+  el.instruction.disabled = false;
   setLoading(false);
 
   // Mount host
@@ -386,10 +480,43 @@ function setLoading(loading) {
     el.refineBtn.disabled     = true;
     el.refineBtn.innerHTML    = `<div class="spinner"></div> Refining…`;
     el.instruction.disabled   = true;
+    el.followBtn.disabled     = true;
+    el.followBtn.innerHTML    = `<div class="spinner" style="width:10px;height:10px"></div>`;
+    el.followArea.disabled    = true;
+    el.modChips.forEach(c => c.style.pointerEvents = "none");
   } else {
     el.refineBtn.disabled     = false;
     el.refineBtn.innerHTML    = "✦ Refine";
-    el.instruction.disabled   = false;
+    el.followBtn.disabled     = false;
+    el.followBtn.innerHTML    = "➤";
+    el.followArea.disabled    = false;
+    updateInputState();
+  }
+}
+
+// ── Update Input State (Mutually Exclusive) ───────────────────────────────────
+function updateInputState() {
+  const hasText = el.instruction.value.trim().length > 0;
+  const hasChip = _activeModifiers.size > 0;
+
+  if (hasChip) {
+    el.instruction.disabled = true;
+    el.modChips.forEach(c => {
+      c.style.opacity = "1";
+      c.style.pointerEvents = "auto";
+    });
+  } else if (hasText) {
+    el.instruction.disabled = false;
+    el.modChips.forEach(c => {
+      c.style.opacity = "0.4";
+      c.style.pointerEvents = "none";
+    });
+  } else {
+    el.instruction.disabled = false;
+    el.modChips.forEach(c => {
+      c.style.opacity = "1";
+      c.style.pointerEvents = "auto";
+    });
   }
 }
 
@@ -401,31 +528,39 @@ function showError(message) {
 }
 
 // ── Trigger refine ────────────────────────────────────────────────────────────
-function triggerRefine() {
+function triggerRefine(isFollowUp = false) {
   if (_isLoading) return;
 
-  const instruction = el.instruction.value.trim();
-  if (!instruction) {
-    showError("Please enter a refinement instruction.");
+  const prompt = isFollowUp 
+    ? el.refinedText.textContent 
+    : (window.__promptDetector?.getFieldText(_targetField) || el.originalText.textContent);
+
+  const instruction = isFollowUp 
+    ? el.followArea.value.trim() 
+    : el.instruction.value.trim();
+
+  // If there are no modifiers selected AND no valid instruction, we can't refine
+  if (!instruction && _activeModifiers.size === 0) {
+    showError("Please enter a refinement instruction or select a preset option.");
     return;
   }
-
-  const prompt = window.__promptDetector?.getFieldText(_targetField)
-    || el.originalText.textContent;
 
   if (!prompt || prompt === "(empty)") {
     showError("The field is empty — nothing to refine.");
     return;
   }
 
-  // Clear previous error / preview
+  // Clear previous error / preview if NOT following up
   el.errorMsg.classList.remove("visible");
-  el.previewSec.classList.remove("visible");
+  if (!isFollowUp) el.previewSec.classList.remove("visible");
+  
   setLoading(true);
+
+  const formatModifiers = Array.from(_activeModifiers);
 
   // Send to service worker
   chrome.runtime.sendMessage(
-    { type: "REFINE_REQUEST", prompt, instruction },
+    { type: "REFINE_REQUEST", prompt, instruction, modifiers: formatModifiers },
     (response) => {
       setLoading(false);
 
@@ -444,6 +579,11 @@ function triggerRefine() {
       el.refinedText.textContent = response.refined;
       if (response.model) el.modelBadge.textContent = response.model;
       el.previewSec.classList.add("visible");
+      
+      // Clear follow up box if it was a success
+      if (isFollowUp) {
+        el.followArea.value = "";
+      }
     }
   );
 }
@@ -487,13 +627,44 @@ el.overlay.addEventListener("click", (e) => {
 });
 
 // Refine button
-el.refineBtn.addEventListener("click", triggerRefine);
+el.refineBtn.addEventListener("click", () => triggerRefine(false));
+el.followBtn.addEventListener("click", () => triggerRefine(true));
+
+// Modifier chips
+el.modChips.forEach(chip => {
+  chip.addEventListener("click", () => {
+    if (chip.style.pointerEvents === "none") return;
+
+    const id = chip.dataset.id;
+    if (_activeModifiers.has(id)) {
+      _activeModifiers.delete(id);
+      chip.classList.remove("active");
+    } else {
+      _activeModifiers.clear();
+      el.modChips.forEach(c => c.classList.remove("active"));
+      _activeModifiers.add(id);
+      chip.classList.add("active");
+    }
+    updateInputState();
+  });
+});
+
+// Typing in instruction
+el.instruction.addEventListener("input", updateInputState);
 
 // Ctrl+Enter in instruction textarea → refine
 el.instruction.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
-    triggerRefine();
+    triggerRefine(false);
+  }
+});
+
+// Enter in follow up textarea → refine (since it's a small box)
+el.followArea.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    triggerRefine(true);
   }
 });
 
@@ -508,5 +679,9 @@ el.rejectBtn.addEventListener("click", () => {
   // Go back to instruction input (keep original text shown)
   el.previewSec.classList.remove("visible");
   el.errorMsg.classList.remove("visible");
-  el.instruction.focus();
+  el.followArea.value = "";
+  updateInputState();
+  if (!el.instruction.disabled) {
+    el.instruction.focus();
+  }
 });

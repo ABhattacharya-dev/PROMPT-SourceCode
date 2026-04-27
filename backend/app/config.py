@@ -87,13 +87,13 @@ class Config:
             host=os.environ.get("HOST", "0.0.0.0"),
             port=int(os.environ.get("PORT", "8000")),
             llm_provider=os.environ.get("LLM_PROVIDER", "gemini").lower(),
-            llm_model=os.environ.get("LLM_MODEL", "gemini-2.0-flash"),
+            llm_model=os.environ.get("LLM_MODEL", "gemini-3-flash-preview"),
             gemini_api_key=gemini_api_key,
             backend_token=backend_token,
             cors_allowlist=cors_allowlist,
             max_input_chars=int(os.environ.get("MAX_INPUT_CHARS", "6000")),
             request_timeout_sec=int(os.environ.get("REQUEST_TIMEOUT_SEC", "20")),
-            rate_limit_per_minute=os.environ.get("RATE_LIMIT_PER_MINUTE", "60/minute"),
+            rate_limit_per_minute=os.environ.get("RATE_LIMIT_PER_MINUTE", "5/minute"),
             redis_url=os.environ.get("REDIS_URL", "").strip(),
         )
 

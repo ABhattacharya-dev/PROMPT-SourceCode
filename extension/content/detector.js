@@ -93,7 +93,7 @@ let activeField = null;
 let _inactiveTimer = null;
 
 function onFocusIn(e) {
-  const el = e.target;
+  const el = (e.composedPath && e.composedPath().length > 0) ? e.composedPath()[0] : e.target;
   if (!isEditableField(el)) return;
 
   clearTimeout(_inactiveTimer);

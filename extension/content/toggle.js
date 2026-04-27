@@ -108,6 +108,11 @@ document.addEventListener("prompt:field-inactive", () => {
 });
 
 // ── Button click → open panel ─────────────────────────────────────────────────
+_toggleBtn.addEventListener("mousedown", (e) => {
+  // Prevent the standard browser behavior of moving focus from the text field to the button
+  e.preventDefault();
+});
+
 _toggleBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   const activeEl = window.__promptDetector?.getActiveField();

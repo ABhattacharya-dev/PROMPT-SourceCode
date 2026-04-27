@@ -18,18 +18,15 @@ class LLMProvider(ABC):
     """Abstract base class for all LLM provider implementations."""
 
     @abstractmethod
-    def refine(self, prompt: str, instruction: str, timeout_sec: int) -> str:
+    def refine(self, prompt: str, instruction: str, modifiers: list = None, timeout_sec: int = 15) -> str:
         """
-        Refine the given prompt text according to the instruction.
+        Refine the provided prompt based on the user instruction and preset modifiers.
 
-        Args:
-            prompt:      The original text to be refined.
-            instruction: The user's refinement instruction
-                         (e.g. "make it more formal", "fix grammar").
-            timeout_sec: Max seconds to wait for the LLM response.
-
-        Returns:
-            The refined text as a plain string.
+        :param prompt: The original text to refine.
+        :param instruction: The specific instruction from the user on how to refine it.
+        :param modifiers: A list of string preset keys (e.g., 'gen_z', 'shorten') to apply.
+        :param timeout_sec: The maximum allowed time for the LLM call.
+        :return: The refined text string.
 
         Raises:
             LLMProviderError: On any provider-side failure.

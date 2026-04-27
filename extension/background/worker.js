@@ -30,6 +30,9 @@
 
 "use strict";
 
+// Load hardcoded config fallbacks
+importScripts('../config.js');
+
 // ── Config ────────────────────────────────────────────────────────────────────
 const MAX_RETRIES       = 2;
 const BASE_RETRY_MS     = 500;    // 500ms → 1000ms backoff
@@ -39,11 +42,6 @@ const RETRYABLE_STATUSES = new Set([429, 500, 504]);
 // Avoids a storage read on every request.
 // Invalidated when the options page sends SETTINGS_UPDATED.
 let _settingsCache = null;
-
-// ── Icon click → open options ─────────────────────────────────────────────────
-chrome.action.onClicked.addListener(() => {
-  chrome.runtime.openOptionsPage();
-});
 
 // ── Message router ────────────────────────────────────────────────────────────
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -56,24 +54,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       });
       return true;
 
-    case "SETTINGS_UPDATED":
-      _settingsCache = null;   // force re-read from storage
-      sendResponse({ ok: true });
-      break;
-
     default:
       sendResponse({ ok: false, error: "Unknown message type.", code: "UNKNOWN" });
   }
 });
 
 // ── Handle REFINE_REQUEST ─────────────────────────────────────────────────────
-async function handleRefine({ prompt, instruction }) {
+async function handleRefine({ prompt, instruction, modifiers = [] }) {
 
   // Basic validation before touching storage or network
   if (!prompt?.trim()) {
     return err("Prompt cannot be empty.", "EMPTY_PROMPT");
   }
-  if (!instruction?.trim()) {
+  // If we have modifiers, instruction can be empty, but otherwise it must exist
+  if (!instruction?.trim() && (!modifiers || modifiers.length === 0)) {
     return err("Instruction cannot be empty.", "EMPTY_INSTRUCTION");
   }
 
@@ -94,11 +88,11 @@ async function handleRefine({ prompt, instruction }) {
   }
 
   // Call backend with retry
-  return await callWithRetry(settings, prompt.trim(), instruction.trim());
+  return await callWithRetry(settings, prompt.trim(), (instruction || "").trim(), modifiers);
 }
 
 // ── Retry loop ────────────────────────────────────────────────────────────────
-async function callWithRetry(settings, prompt, instruction) {
+async function callWithRetry(settings, prompt, instruction, modifiers) {
   let lastErr = null;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -107,7 +101,7 @@ async function callWithRetry(settings, prompt, instruction) {
     }
 
     try {
-      return await callBackend(settings, prompt, instruction);
+      return await callBackend(settings, prompt, instruction, modifiers);
     } catch (e) {
       lastErr = e;
       if (!e.retryable) break; // don't retry auth failures, validation errors etc.
@@ -122,7 +116,7 @@ async function callWithRetry(settings, prompt, instruction) {
 }
 
 // ── Single backend call ───────────────────────────────────────────────────────
-async function callBackend(settings, prompt, instruction) {
+async function callBackend(settings, prompt, instruction, modifiers) {
 
   // Build Origin from extension ID — must match CORS_ALLOWLIST in backend
   const origin = `chrome-extension://${chrome.runtime.id}`;
@@ -136,7 +130,7 @@ async function callBackend(settings, prompt, instruction) {
         "X-Prompt-Token": settings.token,  // ← token stays here, never goes to content
         "Origin":         origin,
       },
-      body: JSON.stringify({ prompt, instruction }),
+      body: JSON.stringify({ prompt, instruction, modifiers }),
     });
   } catch (fetchErr) {
     // fetch() itself threw — network unreachable, DNS failure, etc.
@@ -169,14 +163,10 @@ async function callBackend(settings, prompt, instruction) {
 async function loadSettings() {
   if (_settingsCache) return _settingsCache;
 
-  const items = await chrome.storage.sync.get([
-    "promptBackendUrl",
-    "promptBackendToken",
-  ]);
-
+  // We are bypassing chrome.storage to prevent configuration drift and hide tokens.
   _settingsCache = {
-    url:   (items.promptBackendUrl   || "").trim(),
-    token: (items.promptBackendToken || "").trim(),
+    url:   PROMPT_CONFIG.DEFAULT_BACKEND_URL,
+    token: PROMPT_CONFIG.DEFAULT_BACKEND_TOKEN,
   };
 
   return _settingsCache;
