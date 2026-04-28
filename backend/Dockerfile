@@ -16,6 +16,10 @@ RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
 WORKDIR /app
 
+# Deterministic Python behavior in containers
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
 # Copy installed packages from builder
 COPY --from=builder /install /usr/local
 
@@ -33,6 +37,8 @@ CMD ["gunicorn", \
      "--bind", "0.0.0.0:8000", \
      "--workers", "2", \
      "--timeout", "30", \
+     "--max-requests", "1000", \
+     "--max-requests-jitter", "100", \
      "--access-logfile", "-", \
      "--error-logfile", "-", \
      "--log-level", "info", \

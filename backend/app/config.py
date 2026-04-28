@@ -17,6 +17,17 @@ from dotenv import load_dotenv
 # is a safe no-op when the vars are already present in the environment.
 load_dotenv()
 
+# ── Supported models ──────────────────────────────────────────────────────────
+# Add new model IDs here to make them available for switching via the API.
+AVAILABLE_MODELS: list[str] = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+]
+
+DEFAULT_MODEL = "gemini-3-flash-preview"
+
 
 @dataclass(frozen=True)
 class Config:
@@ -33,7 +44,8 @@ class Config:
     gemini_api_key: str  # SECRET — never log or expose
 
     # Security
-    backend_token: str  # SECRET — never log or expose
+    backend_token: str   # SECRET — never log or expose
+    admin_token: str     # SECRET — for admin-only endpoints (model switching). Falls back to backend_token if not set.
     cors_allowlist: list[str]
     max_input_chars: int
     request_timeout_sec: int
@@ -51,7 +63,8 @@ class Config:
             f"cors_allowlist={self.cors_allowlist!r}, "
             f"max_input_chars={self.max_input_chars}, "
             f"gemini_api_key=<hidden>, "
-            f"backend_token=<hidden>)"
+            f"backend_token=<hidden>, "
+            f"admin_token=<hidden>)"
         )
 
     # ── Factory ───────────────────────────────────────────────────────────
@@ -73,6 +86,10 @@ class Config:
                 "Required env var PROMPT_BACKEND_TOKEN is missing or empty."
             )
 
+        # Optional separate admin token for privileged endpoints (model switching)
+        # Falls back to backend_token if PROMPT_ADMIN_TOKEN is not set.
+        admin_token = os.environ.get("PROMPT_ADMIN_TOKEN", "").strip() or backend_token
+
         # CORS allowlist — at least one origin required
         cors_raw = os.environ.get("CORS_ALLOWLIST", "").strip()
         cors_allowlist = [o.strip() for o in cors_raw.split(",") if o.strip()]
@@ -82,14 +99,23 @@ class Config:
                 "Provide at least one chrome-extension:// origin."
             )
 
+        # Validate model selection
+        llm_model = os.environ.get("LLM_MODEL", DEFAULT_MODEL).strip()
+        if llm_model not in AVAILABLE_MODELS:
+            raise ValueError(
+                f"LLM_MODEL={llm_model!r} is not a supported model. "
+                f"Choose one of: {AVAILABLE_MODELS}"
+            )
+
         return cls(
             flask_env=os.environ.get("FLASK_ENV", "production"),
             host=os.environ.get("HOST", "0.0.0.0"),
             port=int(os.environ.get("PORT", "8000")),
             llm_provider=os.environ.get("LLM_PROVIDER", "gemini").lower(),
-            llm_model=os.environ.get("LLM_MODEL", "gemini-3-flash-preview"),
+            llm_model=llm_model,
             gemini_api_key=gemini_api_key,
             backend_token=backend_token,
+            admin_token=admin_token,
             cors_allowlist=cors_allowlist,
             max_input_chars=int(os.environ.get("MAX_INPUT_CHARS", "6000")),
             request_timeout_sec=int(os.environ.get("REQUEST_TIMEOUT_SEC", "20")),

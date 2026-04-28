@@ -23,7 +23,14 @@ services:
   # ── Redis (rate limiting + cache) ─────────────────────────────────────────
   redis:
     image: redis:7.2-alpine
-    command: redis-server --save "" --appendonly no
+    # No persistence needed (rate-limit counters are ephemeral)
+    # maxmemory: 64mb cap with LRU eviction so rate-limiter never OOMs
+    command: >
+      redis-server
+      --save ""
+      --appendonly no
+      --maxmemory 64mb
+      --maxmemory-policy allkeys-lru
     networks:
       - internal
     restart: unless-stopped

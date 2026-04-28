@@ -22,6 +22,8 @@ _toggleHost.style.cssText = [
 
 const _toggleShadow = _toggleHost.attachShadow({ mode: "closed" });
 
+const _toggleImgRefine = chrome.runtime.getURL("images/refine.png");
+
 _toggleShadow.innerHTML = `
 <style>
   :host { all: initial; }
@@ -31,22 +33,22 @@ _toggleShadow.innerHTML = `
     position: fixed;
     pointer-events: all;
     align-items: center;
-    gap: 5px;
-    padding: 5px 11px 5px 9px;
-    background: #4f46e5;
-    color: #fff;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    gap: 6px;
+    padding: 7px 12px;
+    background: linear-gradient(96deg, #3760ff 0%, #7572ff 100%);
+    color: #f4f6ff;
+    font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
     font-size: 12px;
-    font-weight: 600;
-    border-radius: 20px;
-    border: none;
+    font-weight: 700;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
     cursor: pointer;
-    box-shadow: 0 2px 12px rgba(79,70,229,0.45);
-    transition: background 0.15s, transform 0.1s, opacity 0.15s;
+    box-shadow: 0 10px 20px rgba(58, 86, 246, 0.28);
+    transition: filter 0.15s, transform 0.1s, opacity 0.15s;
     opacity: 0;
     user-select: none;
     white-space: nowrap;
-    letter-spacing: 0.2px;
+    letter-spacing: 0.01em;
   }
 
   #btn.visible {
@@ -54,14 +56,25 @@ _toggleShadow.innerHTML = `
     opacity: 1;
   }
 
-  #btn:hover  { background: #6366f1; transform: scale(1.05); }
+  #btn:hover  { filter: brightness(1.04); transform: translateY(-1px); }
   #btn:active { transform: scale(0.97); }
 
-  .icon { font-size: 13px; }
+  .icon {
+    width: 14px;
+    height: 14px;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .icon img {
+    width: 14px;
+    height: 14px;
+    object-fit: contain;
+  }
 </style>
 
 <button id="btn" title="Refine with PROMPT">
-  <span class="icon">✦</span>
+  <span class="icon"><img src="${_toggleImgRefine}" alt=""></span>
   Refine
 </button>`;
 

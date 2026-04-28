@@ -105,7 +105,7 @@ def create_app(config: Config | None = None) -> Flask:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Access-Control-Allow-Methods"] = "POST, GET, OPTIONS"
             response.headers["Access-Control-Allow-Headers"] = (
-                "Content-Type, X-Prompt-Token"
+                "Content-Type, X-Prompt-Token, X-Prompt-Admin-Token"
             )
             response.headers["Access-Control-Max-Age"] = "600"
             response.headers["Vary"] = "Origin"
@@ -134,7 +134,17 @@ def create_app(config: Config | None = None) -> Flask:
     from .routes.refine import refine_bp
     app.register_blueprint(refine_bp, url_prefix="/api/v1")
 
-    # ── 6. Generic error handlers ──────────────────────────────────────────
+    # Model switching route (requires auth token)
+    from .routes.model import model_bp
+    app.register_blueprint(model_bp, url_prefix="/api/v1")
+
+    # ── 6. Pre-create shared provider instance ─────────────────────────────
+    # Stored in app.config so switch_model() in model_bp affects refine calls.
+    from .providers.base import get_provider
+    app.config["PROMPT_PROVIDER"] = get_provider(config)
+    logger.info("Provider ready | model=%s", app.config["PROMPT_PROVIDER"].model_name)
+
+    # ── 7. Generic error handlers ─────────────────────────────────────────────
     @app.errorhandler(404)
     def _not_found(e):
         return jsonify({"error": "Not found.", "code": "NOT_FOUND"}), 404

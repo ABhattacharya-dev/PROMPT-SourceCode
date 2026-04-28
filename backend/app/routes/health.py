@@ -29,9 +29,9 @@ def liveness():
 def readiness():
     """
     Readiness probe: checks that all dependencies are reachable.
-    Returns 200 if ready, 503 if not — orchestrator stops routing traffic.
+    Returns 200 if ready, 503 if not.
+    Only exposes a boolean status — no infrastructure details to unauthenticated callers.
     """
-    checks: dict[str, str] = {}
     healthy = True
 
     # ── Redis check ────────────────────────────────────────────────────────
@@ -41,13 +41,9 @@ def readiness():
             import redis as redis_client
             r = redis_client.from_url(cfg.redis_url, socket_connect_timeout=2)
             r.ping()
-            checks["redis"] = "ok"
         except Exception as exc:
             logger.warning("Readiness: Redis ping failed — %s", exc)
-            checks["redis"] = "unavailable"
             healthy = False
-    else:
-        checks["redis"] = "not_configured"
 
     status_code = 200 if healthy else 503
-    return jsonify({"status": "ok" if healthy else "degraded", "checks": checks}), status_code
+    return jsonify({"status": "ok" if healthy else "degraded"}), status_code

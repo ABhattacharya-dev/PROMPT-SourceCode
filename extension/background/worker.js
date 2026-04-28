@@ -3,7 +3,7 @@
  *
  * ╔══════════════════════════════════════════════════════════════════╗
  * ║  SECURITY BOUNDARY: This is the ONLY place that:               ║
- * ║    • reads PROMPT_BACKEND_TOKEN from storage                    ║
+ * ║    • reads PROMPT_BACKEND_TOKEN from config.js                  ║
  * ║    • makes HTTP requests to the backend                         ║
  * ║  Content scripts NEVER see the token. They send a message here  ║
  * ║  and receive back a result or a structured error.               ║
@@ -53,6 +53,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ ok: false, error: err.message, code: "WORKER_ERROR" });
       });
       return true;
+
+    case "SETTINGS_UPDATED":
+      // Clear the cache so the next REFINE_REQUEST picks up new URL/token values
+      _settingsCache = null;
+      sendResponse({ ok: true });
+      break;
 
     default:
       sendResponse({ ok: false, error: "Unknown message type.", code: "UNKNOWN" });

@@ -11,6 +11,7 @@ System prompt is designed specifically for prompt refinement:
 """
 
 import logging
+import threading
 import concurrent.futures
 from typing import Any
 
@@ -57,11 +58,38 @@ class GeminiProvider(LLMProvider):
                 HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_ONLY_HIGH,
             },
         )
+        self._lock = threading.Lock()  # guards switch_model()
         logger.info("GeminiProvider initialized | model=%s", model)
 
     @property
     def model_name(self) -> str:
         return self._model_name
+
+    def switch_model(self, model: str) -> None:
+        """
+        Hot-swap the active Gemini model without recreating the provider.
+        Thread-safe: holds a lock while rebuilding the model object.
+
+        :param model: One of the model IDs from config.AVAILABLE_MODELS.
+        """
+        with self._lock:
+            self._model_name = model
+            self._model = genai.GenerativeModel(
+                model_name=model,
+                system_instruction=_SYSTEM_PROMPT,
+                generation_config=genai.GenerationConfig(
+                    temperature=0.4,
+                    max_output_tokens=2048,
+                    candidate_count=1,
+                ),
+                safety_settings={
+                    HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_ONLY_HIGH,
+                    HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_ONLY_HIGH,
+                    HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_ONLY_HIGH,
+                    HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_ONLY_HIGH,
+                },
+            )
+        logger.info("GeminiProvider model switched | model=%s", model)
 
     def refine(
         self,
@@ -180,7 +208,11 @@ class GeminiProvider(LLMProvider):
         user_message = f"{instructions_block.strip()}\n\nOriginal text:\n{prompt}"
 
         def _call() -> Any:
-            return self._model.generate_content(user_message)
+            # Snapshot the model reference under the lock so a concurrent
+            # switch_model() cannot swap it out between snapshot and call.
+            with self._lock:
+                model_snapshot = self._model
+            return model_snapshot.generate_content(user_message)
 
         # Run SDK call in a thread — enforce timeout from config
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:

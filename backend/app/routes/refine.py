@@ -80,7 +80,8 @@ def refine():
         return _error("'instruction' exceeds max length of 500 characters.", "INSTRUCTION_TOO_LONG", 400)
 
     # ── 4. Call LLM provider ────────────────────────────────────────────
-    provider = get_provider(cfg)
+    # Use shared provider instance so model switches (via /api/v1/model) take effect
+    provider = current_app.config.get("PROMPT_PROVIDER") or get_provider(cfg)
     try:
         refined = provider.refine(
             prompt=prompt.strip(),
